@@ -87,17 +87,41 @@ storage_upload() {
   done
 }
 
+# A backend's own value of a retention setting, e.g. LOCAL_RETENTION_DAYS for
+# RETENTION_DAYS on local, or the shared value when the backend has none.
+# KEEP_WEEKLY_DAY counts as set even when empty, so LOCAL_KEEP_WEEKLY_DAY= turns
+# weekly backups off on local only; the day counts must not be empty.
+_storage_setting() {
+  local backend="$1" setting="$2" fallback="$3"
+  local name
+  name="$(echo "$backend" | tr '[:lower:]' '[:upper:]')_${setting}"
+  if [ "$setting" = "KEEP_WEEKLY_DAY" ] && [ -n "${!name+x}" ]; then
+    echo "${!name}"
+  elif [ -n "${!name:-}" ]; then
+    echo "${!name}"
+  else
+    echo "$fallback"
+  fi
+}
+
 # Prune old objects on each backend independently (see backups_to_delete).
 storage_prune() {
   local retention_days="$1"
-  local name b
+  local name b days weekly_day weekly_days
 
   for b in "${STORAGE_BACKENDS[@]}"; do
-    log "Pruning old backups on storage: $b"
+    days=$(_storage_setting "$b" RETENTION_DAYS "$retention_days")
+    weekly_day=$(_storage_setting "$b" KEEP_WEEKLY_DAY "${KEEP_WEEKLY_DAY:-}")
+    weekly_days=$(_storage_setting "$b" KEEP_WEEKLY_DAYS "${KEEP_WEEKLY_DAYS:-365}")
+    [[ "$days" =~ ^[0-9]+$ ]] || die "retention days for $b must be a whole number, got '$days'"
+    [[ "$weekly_days" =~ ^[0-9]+$ ]] || die "weekly retention days for $b must be a whole number, got '$weekly_days'"
+    KEEP_WEEKLY_DAY="$weekly_day" weekly_day_number >/dev/null
+
+    log "Pruning old backups on storage: $b (keep ${days} days, weekly: ${weekly_day:-off}, ${weekly_days} days)"
     while IFS= read -r name; do
       log "Removing old backup on $b: $name"
       "${b}_delete" "$name" || die "delete failed for $b: $name"
-    done < <("${b}_list" | backups_to_delete "$retention_days")
+    done < <("${b}_list" | KEEP_WEEKLY_DAY="$weekly_day" KEEP_WEEKLY_DAYS="$weekly_days" backups_to_delete "$days")
   done
 }
 
