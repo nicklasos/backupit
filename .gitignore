@@ -6,3 +6,6 @@
 .gcloud/
 logs/*
 !logs/.gitkeep
+
+# macOS
+.DS_Store
